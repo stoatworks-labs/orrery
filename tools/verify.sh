@@ -173,6 +173,12 @@ step "Checks"
 # rather than anything the renderer can show you.
 "$BUILD/ortest" --clock
 "$BUILD/ortest" --speed
+
+# Resolume's clock is huge (88,113 s a minute after Arena launched), and a float
+# phase that big judders. The negative rounds the phase to a float, as v1.0.9
+# did, and must fail -- or the check can't see the bug.
+"$BUILD/ortest" --late
+"$BUILD/ortest" --late-negative
 "$BUILD/ortest" --presets
 
 # --motion is the one that matters: it renders real frames and measures where
@@ -183,11 +189,31 @@ step "Checks"
 "$BUILD/ortest" --round
 "$BUILD/ortest" --mask
 
+# The source writes straight alpha, which is how Resolume reads a source. The
+# negative leaves it premultiplied, as v1.0.9 did, and must fail.
+"$BUILD/ortest" --alpha
+"$BUILD/ortest" --alpha-negative
+
 #---------------------------------------------------------------------------
 step "Dead controls"
 #---------------------------------------------------------------------------
 # The only thing that catches a uniform whose name does not match the C++.
 python3 tools/sweep.py --build "$(basename "$BUILD")"
+
+#---------------------------------------------------------------------------
+step "Arena presets match the factory table and their XML"
+#---------------------------------------------------------------------------
+# presets/arena.json is generated from source/Presets.h, and the XML CMake
+# compiles in is built from it by stoatworks-backend/resolume-presets. Both
+# must be current. The kit lives outside this repo, so a machine without the
+# backend checkout skips that half.
+python3 tools/arena_presets_table.py --check
+KIT="${ARENA_PRESETS_KIT:-$HOME/Projects/infrastructure/stoatworks-backend/resolume-presets/arena_presets.py}"
+if [[ -f "$KIT" ]]; then
+	python3 "$KIT" build . --check
+else
+	echo "   skipped the XML: no preset kit at $KIT (set ARENA_PRESETS_KIT)"
+fi
 
 #---------------------------------------------------------------------------
 step "Browser demo"

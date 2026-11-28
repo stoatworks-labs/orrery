@@ -122,7 +122,15 @@ struct MotionParams
 
 	/// Cycles. Unbounded and monotonic -- Orrery.cpp builds it from the host
 	/// clock or the host's bar phase.
-	float phase = 0.0f;
+	///
+	/// A double, and every periodic use of it is wrapped to whole turns in
+	/// double before it becomes a float (see Turns in Motion.cpp). Resolume's
+	/// clock is not small: Arena 7.29 on macOS sent 88,113 s a minute after it
+	/// launched, which at the default speed is a phase of about 13,000, where a
+	/// float can only step in thousandths of a cycle -- less than half a frame's
+	/// travel, so the motion judders, and the longer the machine has been up
+	/// the worse it gets.
+	double phase = 0.0;
 
 	/// How far apart in phase consecutive instances sit, in cycles. 0 moves
 	/// them as one body; 1 spreads them evenly around a whole cycle, which is
@@ -205,7 +213,7 @@ Instance SolveOne( const MotionParams& p, int index );
 /// The phase of instance `index`, in cycles. Exposed because it is the quantity
 /// the pulse and the colour both key off, and a test that wants to predict
 /// either needs it.
-float InstancePhase( const MotionParams& p, int index );
+double InstancePhase( const MotionParams& p, int index );
 
 /// The pulse envelope: a raised cosine occupying the first `width` of each
 /// cycle, and zero for the rest.

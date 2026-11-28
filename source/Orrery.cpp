@@ -5,6 +5,7 @@
 #include <cmath>
 #include <string>
 
+#include "ArenaPresets.h"
 #include "Diag.h"
 #include "Shaders.h"
 
@@ -298,6 +299,11 @@ OrreryPlugin::OrreryPlugin( bool overInput ) :
 	for( unsigned int id = PT_ABOUT_TEXT; id < PT_COUNT; ++id )
 		SetParamGroup( id, "About" );
 
+	// Resolume's own preset menu: the factory looks, written into its Presets
+	// folder the first time either plugin loads (see ArenaPresets.h). Every
+	// failure is logged and swallowed.
+	diag::init();
+	stoatworks::arena_presets::installBundled( &diag::info );
 }
 
 //---------------------------------------------------------------------------
@@ -330,7 +336,69 @@ bool OrreryPlugin::BuildShaders()
 	if( shapeShader.FindUniform( "Xform" ) < 0 || shapeShader.FindUniform( "Tint" ) < 0 )
 		diag::error( "instance uniform arrays did not resolve -- no shapes will be drawn" );
 
+	if( !overInput && !resolveShader.Compile( kBackgroundVertexShader, kResolveFragmentShader ) )
+	{
+		diag::error( "resolve shader would not compile" );
+		return false;
+	}
+
 	return true;
+}
+
+//---------------------------------------------------------------------------
+bool OrreryPlugin::EnsureResolveTarget( int width, int height )
+{
+	if( resolveFbo != 0 && width == resolveWidth && height == resolveHeight )
+		return true;
+
+	FreeResolveTarget();
+
+	GLint previousTexture = 0;
+	GLint previousFbo     = 0;
+	glGetIntegerv( GL_TEXTURE_BINDING_2D, &previousTexture );
+	glGetIntegerv( GL_FRAMEBUFFER_BINDING, &previousFbo );
+
+	glGenTextures( 1, &resolveTex );
+	glBindTexture( GL_TEXTURE_2D, resolveTex );
+	glTexImage2D( GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr );
+	glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST );
+	glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST );
+	glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE );
+	glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE );
+
+	glGenFramebuffers( 1, &resolveFbo );
+	glBindFramebuffer( GL_FRAMEBUFFER, resolveFbo );
+	glFramebufferTexture2D( GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, resolveTex, 0 );
+	const bool complete = glCheckFramebufferStatus( GL_FRAMEBUFFER ) == GL_FRAMEBUFFER_COMPLETE;
+
+	glBindFramebuffer( GL_FRAMEBUFFER, static_cast< GLuint >( previousFbo ) );
+	glBindTexture( GL_TEXTURE_2D, static_cast< GLuint >( previousTexture ) );
+
+	if( !complete )
+	{
+		// Draw straight to the host instead: premultiplied, so dim where it is
+		// partly transparent, but a picture rather than none.
+		diag::error( "resolve buffer incomplete at " + std::to_string( width ) + "x" + std::to_string( height )
+		             + " -- drawing premultiplied" );
+		FreeResolveTarget();
+		return false;
+	}
+
+	resolveWidth  = width;
+	resolveHeight = height;
+	return true;
+}
+
+void OrreryPlugin::FreeResolveTarget()
+{
+	if( resolveFbo != 0 )
+		glDeleteFramebuffers( 1, &resolveFbo );
+	if( resolveTex != 0 )
+		glDeleteTextures( 1, &resolveTex );
+	resolveFbo    = 0;
+	resolveTex    = 0;
+	resolveWidth  = 0;
+	resolveHeight = 0;
 }
 
 FFResult OrreryPlugin::InitGL( const FFGLViewportStruct* vp )
@@ -362,6 +430,8 @@ FFResult OrreryPlugin::DeInitGL()
 {
 	backgroundShader.FreeGLResources();
 	shapeShader.FreeGLResources();
+	resolveShader.FreeGLResources();
+	FreeResolveTarget();
 
 	if( emptyVAO != 0 )
 	{
@@ -568,7 +638,7 @@ void OrreryPlugin::SetPhaseOverride( float phase )
 //---------------------------------------------------------------------------
 // Phase
 //---------------------------------------------------------------------------
-float OrreryPlugin::CurrentPhase() const
+double OrreryPlugin::CurrentPhase() const
 {
 	const Sync sync   = static_cast< Sync >( Option( params[ PT_SYNC ], static_cast< int >( Sync::Count ) ) );
 	const float speed = SpeedFromParam( params[ PT_SPEED ] );
@@ -580,7 +650,7 @@ float OrreryPlugin::CurrentPhase() const
 	if( phasePinned )
 		return pinnedPhase + manual;
 
-	float driven = 0.0f;
+	double driven = 0.0;
 
 	switch( sync )
 	{
@@ -588,7 +658,7 @@ float OrreryPlugin::CurrentPhase() const
 		// Not `hostSeconds * speed`: see UpdatePhaseAnchor. Until the operator
 		// has moved Speed this is exactly that product, because the anchor
 		// starts at clock zero with phase zero.
-		driven = static_cast< float >( phaseAnchor + ( hostSeconds - anchorClock ) * speed );
+		driven = phaseAnchor + ( hostSeconds - anchorClock ) * speed;
 		break;
 
 	case Sync::Beat:
@@ -610,15 +680,19 @@ float OrreryPlugin::CurrentPhase() const
 		// It can name the wrong absolute bar if the host's transport did not
 		// start at time zero. That is invisible: the animation repeats, so an
 		// integer bar offset is not a thing anyone can see.
+		//
+		// In double throughout: Resolume's clock is tens of thousands of
+		// seconds, so the bar count is in the tens of thousands, and a float
+		// there can't hold the position within the bar finely enough.
 		//-------------------------------------------------------------------
-		const float tempo      = bpm > 1.0f ? bpm : 120.0f;
-		const float barSeconds = 240.0f / tempo;   // four beats to the bar
-		const float estimate   = static_cast< float >( hostSeconds ) / barSeconds;
-		const float within     = Clamp01( barPhase );
+		const double tempo      = bpm > 1.0f ? bpm : 120.0;
+		const double barSeconds = 240.0 / tempo;   // four beats to the bar
+		const double estimate   = hostSeconds / barSeconds;
+		const double within     = Clamp01( barPhase );
 
-		const float bars = within + std::round( estimate - within );
+		const double bars = within + std::round( estimate - within );
 
-		driven = ( sync == Sync::Beat ? bars * 4.0f : bars ) * speed;
+		driven = ( sync == Sync::Beat ? bars * 4.0 : bars ) * speed;
 		break;
 	}
 
@@ -628,7 +702,7 @@ float OrreryPlugin::CurrentPhase() const
 		// Resolume's own BPM-synced animation, or from a keyframe, or from a
 		// MIDI fader -- and a second clock underneath it would fight whatever is
 		// doing the driving.
-		driven = 0.0f;
+		driven = 0.0;
 		break;
 	}
 
@@ -763,7 +837,7 @@ double OrreryPlugin::ClockScaleForTest() const
 	return clockScale;
 }
 
-float OrreryPlugin::CurrentPhaseForTest() const
+double OrreryPlugin::CurrentPhaseForTest() const
 {
 	return CurrentPhase();
 }
@@ -817,6 +891,8 @@ MotionParams OrreryPlugin::CurrentMotion( int width, int height ) const
 	m.path  = static_cast< Path >( Option( params[ PT_PATH ], static_cast< int >( Path::Count ) ) );
 	m.count = InstancesFromParam( params[ PT_INSTANCES ] );
 	m.phase = CurrentPhase();
+	if( floatPhaseNegative )
+		m.phase = static_cast< float >( m.phase );
 
 	m.spread  = Clamp01( params[ PT_SPREAD ] );
 	m.scatter = Clamp01( params[ PT_SCATTER ] );
@@ -915,6 +991,20 @@ void OrreryPlugin::Render( int width, int height, GLuint inputTexture, float max
 	}
 
 	glBindVertexArray( emptyVAO );
+
+	// The source draws into its own buffer and resolves to the host at the end
+	// (see kResolveFragmentShader). Whatever the host had bound is put back.
+	GLint hostFbo       = 0;
+	GLint hostView[ 4 ] = { 0, 0, width, height };
+	const bool resolve  = !overInput && !premultipliedOutNegative && resolveShader.IsReady()
+	                      && EnsureResolveTarget( width, height );
+	if( resolve )
+	{
+		glGetIntegerv( GL_DRAW_FRAMEBUFFER_BINDING, &hostFbo );
+		glGetIntegerv( GL_VIEWPORT, hostView );
+		glBindFramebuffer( GL_FRAMEBUFFER, resolveFbo );
+		glViewport( 0, 0, width, height );
+	}
 
 	//-----------------------------------------------------------------------
 	// Pass 1: the background.
@@ -1023,6 +1113,21 @@ void OrreryPlugin::Render( int width, int height, GLuint inputTexture, float max
 		}
 
 		glDrawArraysInstanced( GL_TRIANGLE_STRIP, 0, 4, count );
+	}
+
+	//-----------------------------------------------------------------------
+	// Pass 3, the source only: to the host, as straight alpha.
+	//-----------------------------------------------------------------------
+	if( resolve )
+	{
+		glBindFramebuffer( GL_FRAMEBUFFER, static_cast< GLuint >( hostFbo ) );
+		glViewport( hostView[ 0 ], hostView[ 1 ], hostView[ 2 ], hostView[ 3 ] );
+		glDisable( GL_BLEND );
+		glUseProgram( resolveShader.GetGLID() );
+		glActiveTexture( GL_TEXTURE0 );
+		glBindTexture( GL_TEXTURE_2D, resolveTex );
+		resolveShader.Set( "Picture", 0 );
+		glDrawArrays( GL_TRIANGLE_STRIP, 0, 4 );
 	}
 
 	//-----------------------------------------------------------------------

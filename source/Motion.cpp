@@ -26,14 +26,26 @@ float Fract( float x )
 	return x - std::floor( x );
 }
 
+/// Where a phase in cycles sits within its turn, 0..1, worked out in double.
+///
+/// The phase grows without bound (it is the host's clock times the speed), and
+/// Resolume's clock starts at tens of thousands of seconds. Taken to float
+/// before the wrap, a phase of 13,000 can only move in steps of a thousandth of
+/// a cycle and the shapes judder; wrapped first, the float only ever holds the
+/// part of a turn that shows.
+float Turns( double cycles )
+{
+	return static_cast< float >( cycles - std::floor( cycles ) );
+}
+
 /// A triangle wave: period 2, range 0..1, and tri(0) == 0.
 ///
 /// This is the whole of the bounce. A shape travelling at a constant speed and
 /// reflecting off two walls *is* a triangle wave -- there is no approximation
 /// here and no reason to integrate a velocity to discover it.
-float Triangle( float x )
+float Triangle( double x )
 {
-	const float t = Fract( x * 0.5f );
+	const float t = Turns( x * 0.5 );
 	return t < 0.5f ? t * 2.0f : 2.0f - t * 2.0f;
 }
 
@@ -89,7 +101,7 @@ const char* ColourModeName( ColourMode mode )
 	}
 }
 
-float InstancePhase( const MotionParams& p, int index )
+double InstancePhase( const MotionParams& p, int index )
 {
 	const int count = std::max( 1, p.count );
 
@@ -98,7 +110,7 @@ float InstancePhase( const MotionParams& p, int index )
 	const float even = count > 1 ? static_cast< float >( index ) / static_cast< float >( count ) : 0.0f;
 	const float rand = Unit( Hash2( static_cast< uint32_t >( index ), p.seed ^ kSaltPhase ) );
 
-	return p.phase + Mix( even, rand, p.scatter ) * p.spread;
+	return p.phase + static_cast< double >( Mix( even, rand, p.scatter ) * p.spread );
 }
 
 float PulseEnvelope( float cyclePhase, float width )
@@ -168,7 +180,7 @@ Instance SolveOne( const MotionParams& p, int index )
 	Instance out;
 
 	const int count = std::max( 1, p.count );
-	const float ip  = InstancePhase( p, index );
+	const double ip = InstancePhase( p, index );
 
 	//-----------------------------------------------------------------------
 	// Size. Varied downwards from the slider so that turning Variation up never
@@ -193,7 +205,7 @@ Instance SolveOne( const MotionParams& p, int index )
 	{
 	case Path::Orbit:
 	{
-		const float a = kTau * ip;
+		const float a = kTau * Turns( ip );
 		x += half * std::cos( a );
 		y += half * std::sin( a );
 		break;
@@ -205,8 +217,8 @@ Instance SolveOne( const MotionParams& p, int index )
 		// circle rather than to a diagonal line. Without it the first thing an
 		// operator tries -- dragging both ratios to the bottom -- collapses the
 		// whole path to a stripe.
-		x += half * std::sin( kTau * p.ratioX * ip + kPi * 0.5f );
-		y += half * std::sin( kTau * p.ratioY * ip );
+		x += half * std::sin( kTau * Turns( p.ratioX * ip ) + kPi * 0.5f );
+		y += half * std::sin( kTau * Turns( p.ratioY * ip ) );
 		break;
 	}
 
@@ -220,7 +232,7 @@ Instance SolveOne( const MotionParams& p, int index )
 		// and leaves off-screen instead of appearing at the edge.
 		const float span = std::fabs( c ) + std::fabs( s ) + 2.0f * std::max( rx, ry );
 
-		const float along = ( Fract( ip ) - 0.5f ) * span;
+		const float along = ( Turns( ip ) - 0.5f ) * span;
 
 		// Spread across the direction of travel as well as along it, or every
 		// shape follows the same single line.
@@ -273,7 +285,7 @@ Instance SolveOne( const MotionParams& p, int index )
 	// Pulse. Applied on every path, not just Grid -- a pulsing orbit is a
 	// perfectly good chase and there is no reason to make it a special case.
 	//-----------------------------------------------------------------------
-	const float env = PulseEnvelope( ip, p.pulseWidth );
+	const float env = PulseEnvelope( Turns( ip ), p.pulseWidth );
 	scale *= Mix( 1.0f, env, p.pulse );
 
 	//-----------------------------------------------------------------------
@@ -326,7 +338,7 @@ Instance SolveOne( const MotionParams& p, int index )
 		float hue          = h + p.hueSpread * across;
 
 		if( p.colourMode == ColourMode::HueCycle )
-			hue += p.phase;
+			hue += Turns( p.phase );
 
 		HsvToRgb( hue, s, v, r, g, b );
 		break;
@@ -341,7 +353,10 @@ Instance SolveOne( const MotionParams& p, int index )
 	out.x        = x;
 	out.y        = y;
 	out.scale    = std::max( 0.0f, scale );
-	out.rotation = kTau * ( p.spin * ip + p.spinPhase );
+	// Wrapped, because the shader takes its sin() and cos(): a GPU's are only
+	// good near zero, and a raw spin times Resolume's clock is tens of
+	// thousands of radians.
+	out.rotation = kTau * Turns( p.spin * ip + p.spinPhase );
 	out.r        = r;
 	out.g        = g;
 	out.b        = b;

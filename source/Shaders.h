@@ -82,6 +82,11 @@ extern const char* const kShapeVertexShader;
 /// The distance functions, the outline, the feather and the four sample modes.
 extern const char* const kShapeFragmentShader;
 
+/// The source build's last pass: the picture, premultiplied as the passes
+/// above blend it, written out as straight alpha, which is how Resolume reads
+/// a source. Drawn with the background's fullscreen vertex shader.
+extern const char* const kResolveFragmentShader;
+
 /// Prepended to the shape fragment shader for the effect build, which adds the
 /// clip sampler and the mask modes that read it. Goes in after the `#version`
 /// line, which is why it is a define rather than a second copy of the shader.

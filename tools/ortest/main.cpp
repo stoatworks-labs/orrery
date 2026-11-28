@@ -12,8 +12,10 @@
         --paths PATH      a contact sheet of all five paths
         --list            parameters, with their types and defaults
       --presets         every factory preset survives every host behaviour
+        --late            the motion holds together on Resolume's big clock
         --motion          where every shape landed, against Motion.cpp
         --round           circles stay round, and stay put, off 1:1
+        --alpha           the source writes straight alpha, as Resolume reads it
         --effect          render the effect variant over a test clip
 
     ## What --motion actually checks
@@ -1136,9 +1138,13 @@ void usage()
 	        "  --list            parameters, with their types and defaults\n"
 	        "  --clock           the host clock lands in seconds, whatever unit it speaks\n"
 	        "  --speed           a Speed change does not move the picture\n"
+	        "  --late            the motion holds together on Resolume's big clock\n"
+	        "  --late-negative   ...and fails with a float phase, as v1.0.9 had it\n"
 	        "  --motion          where every shape landed, against Motion.cpp\n"
 	        "  --round           circles stay round, and stay put, off 1:1\n"
 	        "  --mask            each effect mask mode does what it says\n"
+	        "  --alpha           the source writes straight alpha, as Resolume reads it\n"
+	        "  --alpha-negative  ...and premultiplied output fails it, as v1.0.9 had it\n"
 	        "  --effect          render over a test clip (with --out)\n"
 	        "  --phase P         pin the phase (default 0)\n"
 	        "  --time T          drive the host clock instead of pinning\n"
@@ -1348,6 +1354,260 @@ int runSpeedTest()
 
 
 //---------------------------------------------------------------------------
+/// Prove the motion holds together when the host's clock is big.
+///
+/// Resolume's clock does not start at zero: Arena 7.29 on macOS sent 88,113 s
+/// a minute after it launched. Phase is that clock times the speed, so at the
+/// default speed it is about 13,000 cycles, and up to v1.0.9 it reached the
+/// motion as a float. A float near 13,000 steps in thousandths of a cycle,
+/// coarser than a frame's travel, so every shape juddered, and a Lissajous at
+/// ratio 3 three times as much. The harness pins the phase near zero, which is
+/// why nothing here saw it.
+///
+/// At 1 s, at Arena's clock and at ten days, over half a second of frames:
+///
+///   - the phase must be the clock times the speed to a millionth of a cycle,
+///     in Free and in Bar sync;
+///   - every path (and the spin and the hue cycle riding on it) must put
+///     instance 1 where the same motion puts it with the phase reduced to
+///     0..2 first, to 1e-4 of the frame. With whole-number ratios and spin,
+///     every term repeats within two cycles, so the reduced phase is the
+///     right answer, worked out where a float has precision to spare;
+///   - the rotation handed to the shader must lie in 0..2 pi, because a GPU's
+///     sin() is only trustworthy near zero.
+///
+/// `--late-negative` rounds the phase to a float before the motion is solved,
+/// as v1.0.9 did, and must fail.
+//---------------------------------------------------------------------------
+int runLateTest( bool negative )
+{
+	int failures = 0;
+	double worstMove = 0.0;
+	double worstPhase = 0.0;
+	double worstTurn = 0.0;
+
+	const struct
+	{
+		const char* label;
+		double seconds;
+	} times[] = {
+		{ "1 s", 1.0 },
+		{ "Arena 7.29's clock", 88113.55 },
+		{ "ten days", 864000.0 },
+	};
+	const Path paths[] = { Path::Orbit, Path::Lissajous, Path::Drift, Path::Bounce };
+
+	for( const auto& at : times )
+	{
+		double phaseErr = 0.0, moveErr = 0.0, turnErr = 0.0, hueErr = 0.0;
+		bool turnOutside = false;
+
+		OrreryPlugin plugin( false );
+		plugin.SetClockScaleForTest( 1.0 );
+		plugin.SetFloatPhaseForTest( negative );
+		const double speed = SpeedFromParam( plugin.GetFloatParameter( PT_SPEED ) );
+
+		for( int frame = 0; frame < 30; ++frame )
+		{
+			const double host = at.seconds + frame / 60.0;
+			plugin.SetTime( host );
+			plugin.TickClockForTest();
+
+			const double exact = host * speed;
+			phaseErr = std::max( phaseErr, std::abs( plugin.CurrentPhaseForTest() - exact ) );
+
+			for( Path path : paths )
+			{
+				MotionParams m = plugin.CurrentMotion( 1280, 720 );
+				m.path       = path;
+				m.ratioX     = 3.0f;
+				m.ratioY     = 2.0f;
+				m.spin       = 1.0f;
+				m.scatter    = 0.0f;
+				m.colourMode = ColourMode::HueCycle;
+				m.r = 1.0f; m.g = 0.0f; m.b = 0.0f;
+
+				MotionParams ref = m;
+				ref.phase        = std::fmod( exact, 2.0 );
+
+				const Instance got  = SolveOne( m, 1 );
+				const Instance want = SolveOne( ref, 1 );
+
+				moveErr = std::max( { moveErr, std::abs( double( got.x - want.x ) ), std::abs( double( got.y - want.y ) ) } );
+
+				double dr = std::fmod( std::abs( double( got.rotation - want.rotation ) ), 6.283185307179586 );
+				dr        = std::min( dr, 6.283185307179586 - dr );
+				turnErr   = std::max( turnErr, dr );
+				hueErr    = std::max( { hueErr, std::abs( double( got.r - want.r ) ), std::abs( double( got.g - want.g ) ),
+				                        std::abs( double( got.b - want.b ) ) } );
+				if( got.rotation < 0.0f || got.rotation > 6.2832f )
+					turnOutside = true;
+			}
+		}
+
+		// Bar sync at the same clock: 120 bpm, a quarter of the way into a bar.
+		OrreryPlugin bar( false );
+		bar.SetClockScaleForTest( 1.0 );
+		bar.SetFloatParameter( PT_SYNC, static_cast< float >( Sync::Bar ) );
+		bar.SetBeatInfo( 120.0f, 0.25f );
+		bar.SetTime( at.seconds );
+		bar.TickClockForTest();
+		const double bars    = 0.25 + std::round( at.seconds / 2.0 - 0.25 );
+		const double barWant = bars * SpeedFromParam( bar.GetFloatParameter( PT_SPEED ) );
+		const double barErr  = std::abs( bar.CurrentPhaseForTest() - barWant );
+
+		const bool phaseOk = phaseErr <= 1e-6 && barErr <= 1e-6;
+		const bool moveOk  = moveErr <= 1e-4 && turnErr <= 1e-4 && hueErr <= 1e-3 && !turnOutside;
+		std::printf( "late  %-20s phase off by %.1e (bar %.1e)  %s;  instance off by %.1e of the frame, "
+		             "%.1e rad, colour %.1e%s  %s\n",
+		             at.label, phaseErr, barErr, phaseOk ? "ok" : "FAILED", moveErr, turnErr, hueErr,
+		             turnOutside ? ", rotation outside 0..2pi" : "", moveOk ? "ok" : "FAILED" );
+		failures += ( phaseOk ? 0 : 1 ) + ( moveOk ? 0 : 1 );
+		worstMove  = std::max( worstMove, moveErr );
+		worstPhase = std::max( worstPhase, phaseErr );
+		worstTurn  = std::max( worstTurn, turnErr );
+	}
+
+	if( negative )
+	{
+		if( failures > 0 )
+		{
+			std::printf( "late: a float phase fails, as it must (%d failure(s); worst %.1e of the frame)\n",
+			             failures, worstMove );
+			return 0;
+		}
+		std::printf( "late: FAILED -- a float phase passed, so this check cannot see the bug\n" );
+		return 1;
+	}
+	std::printf( "%s\n", failures == 0 ? "late: all ok" : "late: FAILURES" );
+	return failures == 0 ? 0 : 1;
+}
+
+//---------------------------------------------------------------------------
+/// Prove the source writes straight alpha, which is how Resolume reads it.
+///
+/// Arena reads a source's output as straight alpha (an effect's as
+/// premultiplied). Up to v1.0.9 the source wrote what its passes blend,
+/// premultiplied, so anything partly transparent was dimmed by its own alpha
+/// twice: in Arena 7.29 a white background at 50% over black came out at 64,
+/// not 128, and at 25% at 16, not 64. Read straight off the plugin's output:
+///
+///   - a white background at 50% is white at alpha 127-128, and at 25% a red
+///     one is red at 63-64;
+///   - one white shape at 50% opacity on a clear background is white at alpha
+///     127-128, with transparent black outside it;
+///   - every pixel of a soft-edged white shape whose alpha is 8 or more is
+///     white within 12 levels;
+///   - with an opaque background, the default, the frame is byte for byte
+///     what the old premultiplied output gave.
+///
+/// `--alpha-negative` leaves the output premultiplied and must fail.
+//---------------------------------------------------------------------------
+int alphaCheck( bool negative )
+{
+	const int width  = 320;
+	const int height = 180;
+	int failures     = 0;
+
+	auto frame = [ & ]( bool premultiplied, auto&& configure ) {
+		OrreryPlugin plugin( false );
+		std::vector< unsigned char > image;
+		if( !prepare( plugin, width, height ) )
+			return image;
+		plugin.SetPremultipliedOutForTest( premultiplied );
+		plugin.SetPhaseOverride( 0.0f );
+		configure( plugin );
+		Target target = makeTarget( width, height );
+		render( plugin, target );
+		image = readBytes( target );
+		releaseTarget( target );
+		plugin.DeInitGL();
+		return image;
+	};
+	auto background = [ & ]( OrreryPlugin& plugin, float r, float g, float b, float a ) {
+		plugin.SetFloatParameter( PT_OPACITY, 0.0f );
+		plugin.SetFloatParameter( PT_BACK_R, r );
+		plugin.SetFloatParameter( PT_BACK_G, g );
+		plugin.SetFloatParameter( PT_BACK_B, b );
+		plugin.SetFloatParameter( PT_BACK_OPACITY, a );
+	};
+	auto oneShape = [ & ]( OrreryPlugin& plugin, float opacity, float softness ) {
+		plugin.SetFloatParameter( PT_BACK_OPACITY, 0.0f );
+		plugin.SetFloatParameter( PT_INSTANCES, 0.0f );
+		plugin.SetFloatParameter( PT_PATH_SIZE, 0.0f );
+		plugin.SetFloatParameter( PT_SIZE, 0.80f );
+		plugin.SetFloatParameter( PT_SOFTNESS, softness );
+		plugin.SetFloatParameter( PT_OPACITY, opacity );
+	};
+	auto report = [ & ]( const char* what, bool ok, const std::string& detail ) {
+		std::printf( "alpha %-46s %-34s %s\n", what, detail.c_str(), ok ? "ok" : "FAILED" );
+		if( !ok )
+			++failures;
+	};
+	auto rgba = []( const Pixel& p ) {
+		char text[ 64 ];
+		std::snprintf( text, sizeof text, "%3.0f %3.0f %3.0f a %3.0f", p.r * 255, p.g * 255, p.b * 255, p.a * 255 );
+		return std::string( text );
+	};
+	auto in = []( double v, double lo, double hi ) { return v * 255.0 >= lo - 0.01 && v * 255.0 <= hi + 0.01; };
+
+	{
+		const auto image = frame( negative, [ & ]( OrreryPlugin& p ) { background( p, 1, 1, 1, 0.5f ); } );
+		const Pixel c    = pixelAt( image, width, height, width / 2, height / 2 );
+		report( "white background at 50%: white, alpha 127-128", in( c.r, 253, 255 ) && in( c.g, 253, 255 ) && in( c.b, 253, 255 ) && in( c.a, 127, 128 ), rgba( c ) );
+	}
+	{
+		const auto image = frame( negative, [ & ]( OrreryPlugin& p ) { background( p, 1, 0, 0, 0.25f ); } );
+		const Pixel c    = pixelAt( image, width, height, width / 2, height / 2 );
+		report( "red background at 25%: red, alpha 63-64", in( c.r, 251, 255 ) && in( c.g, 0, 0 ) && in( c.b, 0, 0 ) && in( c.a, 63, 64 ), rgba( c ) );
+	}
+	{
+		const auto image = frame( negative, [ & ]( OrreryPlugin& p ) { oneShape( p, 0.5f, 0.0f ); } );
+		const Pixel c    = pixelAt( image, width, height, width / 2, height / 2 );
+		const Pixel o    = pixelAt( image, width, height, 4, 4 );
+		report( "white shape at 50% opacity: white, alpha 127-128", in( c.r, 253, 255 ) && in( c.a, 127, 128 ), rgba( c ) );
+		report( "  and outside it, transparent black", o.r == 0.0 && o.g == 0.0 && o.b == 0.0 && o.a == 0.0, rgba( o ) );
+	}
+	{
+		const auto image = frame( negative, [ & ]( OrreryPlugin& p ) { oneShape( p, 1.0f, 0.6f ); } );
+		int edge = 0, grey = 0;
+		double worst = 255.0;
+		for( size_t i = 0; i < image.size(); i += 4 )
+		{
+			if( image[ i + 3 ] < 8 || image[ i + 3 ] == 255 )
+				continue;
+			++edge;
+			const double lo = std::min( { image[ i ], image[ i + 1 ], image[ i + 2 ] } );
+			worst           = std::min( worst, lo );
+			if( lo < 243.0 )
+				++grey;
+		}
+		char detail[ 64 ];
+		std::snprintf( detail, sizeof detail, "%d edge px, %d not white (worst %.0f)", edge, grey, worst );
+		report( "soft edge: every partly lit pixel stays white", edge > 1000 && grey == 0, detail );
+	}
+	{
+		const auto plain = frame( negative, []( OrreryPlugin& ) {} );
+		const auto old   = frame( true, []( OrreryPlugin& ) {} );
+		report( "opaque background (the default): unchanged", !plain.empty() && plain == old,
+		        plain == old ? "byte for byte" : "differs" );
+	}
+
+	if( negative )
+	{
+		if( failures > 0 )
+		{
+			std::printf( "alpha: premultiplied output fails, as it must (%d failure(s))\n", failures );
+			return 0;
+		}
+		std::printf( "alpha: FAILED -- premultiplied output passed, so this check cannot see the bug\n" );
+		return 1;
+	}
+	std::printf( "%s\n", failures == 0 ? "alpha: all ok" : "alpha: FAILURES" );
+	return failures == 0 ? 0 : 1;
+}
+
+//---------------------------------------------------------------------------
 /// Prove a factory preset survives whatever the host does next.
 ///
 /// FFGL's host owns parameter state and is free to push it back down at any
@@ -1503,9 +1763,11 @@ int main( int argc, char** argv )
 	bool wantRound  = false;
 	bool wantMask   = false;
 	bool wantEffect = false;
+	int wantLate    = 0;   // 1: --late, 2: --late-negative
+	int wantAlpha   = 0;   // 1: --alpha, 2: --alpha-negative
 
 	float phase     = 0.0f;
-	float hostTime  = -1.0f;   // negative means "pin the phase instead"
+	double hostTime = -1.0;    // negative means "pin the phase instead"
 	double seconds  = 45.0;
 	double fps      = 30.0;
 	int width      = 1280;
@@ -1535,7 +1797,7 @@ int main( int argc, char** argv )
 		else if( arg == "--phase" && hasNext )
 			phase = std::stof( argv[ ++i ] );
 		else if( arg == "--time" && hasNext )
-			hostTime = std::stof( argv[ ++i ] );
+			hostTime = std::stod( argv[ ++i ] );//double: Resolume's clock is far too big for a float
 		else if( arg == "--size" && hasNext )
 		{
 			const std::string size = argv[ ++i ];
@@ -1554,6 +1816,14 @@ int main( int argc, char** argv )
 			wantClock = true;
 		else if( arg == "--speed" )
 			wantSpeed = true;
+		else if( arg == "--late" )
+			wantLate = 1;
+		else if( arg == "--late-negative" )
+			wantLate = 2;
+		else if( arg == "--alpha" )
+			wantAlpha = 1;
+		else if( arg == "--alpha-negative" )
+			wantAlpha = 2;
 		else if( arg == "--motion" )
 			wantMotion = true;
 		else if( arg == "--round" )
@@ -1576,7 +1846,7 @@ int main( int argc, char** argv )
 	}
 
 	if( outPath.empty() && sequenceDir.empty() && shapesPath.empty() && pathsPath.empty()
-	    && !wantList && !wantClock && !wantSpeed && !wantMotion && !wantRound && !wantMask )
+	    && !wantList && !wantClock && !wantSpeed && !wantLate && !wantAlpha && !wantMotion && !wantRound && !wantMask )
 	{
 		usage();
 		return 2;
@@ -1589,6 +1859,9 @@ int main( int argc, char** argv )
 
 	if( wantSpeed )
 		return runSpeedTest();
+
+	if( wantLate )
+		return runLateTest( wantLate == 2 );
 
 	CGLContextObj context = createContext();
 	if( context == nullptr )
@@ -1613,6 +1886,9 @@ int main( int argc, char** argv )
 
 	if( wantMask )
 		status |= maskCheck();
+
+	if( wantAlpha )
+		status |= alphaCheck( wantAlpha == 2 );
 
 	if( !sequenceDir.empty() )
 		status |= renderSequence( sequenceDir, scriptPath, width, height, seconds, fps, wantEffect );

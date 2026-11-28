@@ -139,13 +139,26 @@ private:
 
 	bool BuildShaders();
 
-	/// Phase, in cycles, for the current parameters and host state.
-	float CurrentPhase() const;
+	/// Phase, in cycles, for the current parameters and host state. A double:
+	/// it is Resolume's clock times the speed, and that clock is huge (see
+	/// MotionParams::phase).
+	double CurrentPhase() const;
 
 	const bool overInput;
 
 	ffglex::FFGLShader backgroundShader;
 	ffglex::FFGLShader shapeShader;
+
+	/// The source only: the passes draw into `resolveTex`, premultiplied, and
+	/// `resolveShader` writes it to the host as straight alpha. See
+	/// kResolveFragmentShader for why.
+	ffglex::FFGLShader resolveShader;
+	GLuint resolveFbo = 0;
+	GLuint resolveTex = 0;
+	int resolveWidth  = 0;
+	int resolveHeight = 0;
+	bool EnsureResolveTarget( int width, int height );
+	void FreeResolveTarget();
 
 	/// A core profile refuses to draw with no vertex array bound, even when the
 	/// vertex shader sources nothing and builds its quad from `gl_VertexID`.
@@ -217,7 +230,16 @@ public:
 	/// thing being tested is that a speed change does NOT move the picture,
 	/// and reading the phase either side of one says so directly, where a
 	/// rendered-frame comparison would only say the two frames match.
-	float CurrentPhaseForTest() const;
+	double CurrentPhaseForTest() const;
+
+	/// The negative control for `ortest --late`: round the phase to a float
+	/// before the motion is solved, the way v1.0.9 and earlier carried it.
+	/// `--late` must fail with this on.
+	void SetFloatPhaseForTest( bool on ) { floatPhaseNegative = on; }
+
+	/// The negative control for `ortest --alpha`: the source skips its resolve
+	/// pass and leaves its picture premultiplied, as v1.0.9 did.
+	void SetPremultipliedOutForTest( bool on ) { premultipliedOutNegative = on; }
 
 private:
 
@@ -246,6 +268,8 @@ private:
 
 	bool phasePinned    = false;
 	float pinnedPhase   = 0.0f;
+	bool floatPhaseNegative = false;
+	bool premultipliedOutNegative = false;
 
 	std::vector< Instance > instances;
 

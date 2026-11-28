@@ -54,6 +54,34 @@ void main()
 )";
 
 //---------------------------------------------------------------------------
+// Resolve pass (the source only)
+//---------------------------------------------------------------------------
+//
+// Everything above blends premultiplied, which is right for an effect: Arena
+// hands an effect premultiplied input and reads its output the same way. A
+// source is different. Arena reads a source's output as STRAIGHT alpha, so a
+// premultiplied picture is dimmed by its own alpha a second time wherever it is
+// partly transparent: a white background at 50% over black came out at 64, not
+// 128 (Arena 7.29, measured 2026-11-28). So the source draws into its own
+// buffer and this pass divides the alpha back out on the way to the host.
+//
+// The browser demo doesn't run it: a WebGL canvas composites premultiplied.
+const char* const kResolveFragmentShader = R"(#version 410 core
+
+in vec2 vUV;
+
+uniform sampler2D Picture;
+
+out vec4 fragColor;
+
+void main()
+{
+	vec4 c    = texture( Picture, vUV );
+	fragColor = c.a > 0.0 ? vec4( min( c.rgb / c.a, vec3( 1.0 ) ), c.a ) : vec4( 0.0 );
+}
+)";
+
+//---------------------------------------------------------------------------
 // Shape pass
 //---------------------------------------------------------------------------
 //
