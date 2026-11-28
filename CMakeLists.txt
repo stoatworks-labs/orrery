@@ -91,12 +91,22 @@ add_library(orrery_core OBJECT
     source/Shaders.cpp
     source/Orrery.h
     source/Orrery.cpp
+    source/ArenaPresets.h
+    source/ArenaPresets.cpp
 )
 
 target_include_directories(orrery_core PUBLIC source)
 target_link_libraries(orrery_core PUBLIC ffgl::sdk)
 target_compile_definitions(orrery_core PUBLIC ORRERY_VERSION="${PROJECT_VERSION}")
 set_target_properties(orrery_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# Arena-native presets: presets/arena/ is compiled in, and the plugin writes it
+# into Resolume's Presets folder on first load. See source/ArenaPresets.h. In
+# the shared core, so both bundles carry the source's AND the mask's presets:
+# whichever loads first installs both, and the other finds them done (one
+# ledger, keyed by OY01).
+include(cmake/ArenaPresets.cmake)
+arena_presets_embed(orrery_core "${CMAKE_CURRENT_SOURCE_DIR}/presets/arena" OY01)
 
 # On Windows/Linux the SDK headers we include pull in <GL/glew.h>. The SDK links
 # GLEW privately, so consumers need it too -- for the include path, and for the

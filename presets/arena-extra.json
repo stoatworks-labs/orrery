@@ -1,0 +1,27 @@
+{
+  "SW Orrery": [
+    {
+      "name": "Spotlight",
+      "params": { "Shape": "Circle", "Count": 0.0, "Size": 0.8, "Softness": 0.6,
+                  "Path": "Lissajous", "Speed": 0.35, "Path Size": 0.5 }
+    },
+    {
+      "name": "Dots Over Layers",
+      "params": { "Background Alpha": 0.0 }
+    },
+    {
+      "name": "Confetti Over Layers",
+      "params": { "Shape": "Star", "Count": 0.702, "Size": 0.35, "Size Variation": 0.6, "Roundness": 0.1,
+                  "Path": "Drift", "Speed": 0.5, "Scatter": 1.0, "Path Size": 0.6, "Spin": 0.7,
+                  "Colour Mode": "Hue Spread", "Colour": 1.0, "Colour_Green": 0.3, "Colour_Blue": 0.3,
+                  "Background Alpha": 0.0 }
+    }
+  ],
+  "SW Orrery Mask": [
+    {
+      "name": "Spotlight",
+      "params": { "Shape": "Circle", "Count": 0.0, "Size": 0.8, "Softness": 0.6,
+                  "Path": "Lissajous", "Speed": 0.35, "Path Size": 0.5 }
+    }
+  ]
+}
