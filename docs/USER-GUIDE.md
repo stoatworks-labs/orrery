@@ -15,10 +15,10 @@ animations driving a pixel map.
 > 4 mask modes was checked inside a shape and outside it, and all 46 parameters change the
 > picture.
 >
-> **Both plugins load and run in Resolume Arena 7.27.1.** The shipped Windows build is checked
-> in a real Arena at every release: that each registers with the right name, uid and category,
-> that all 52 controls the host reports match the ones declared (name, order, type, range and
-> default), and that 42 of them demonstrably move the picture. That check runs on software
+> **Both plugins load and run in Resolume Arena.** On macOS, v1.0.10 has run in Arena 7.29: its
+> presets were checked there, and its transparency was measured off the composition. The shipped
+> Windows build is checked in a real Arena 7.27.1 at every release: v1.0.10 passed every check
+> that can run there, and all sixteen presets recall exactly. That check runs on software
 > rendering, so it says nothing about an NVIDIA or AMD driver, and the machine has no sound
 > device, so the three audio-driven controls are unverified. Whether Bar sync locks against a
 > real transport still needs a real transport. Try it on a spare layer first.
@@ -142,6 +142,39 @@ colour it's arithmetically identical to Reveal.
 
 ---
 
+## Presets
+
+The **Preset** control at the bottom of both plugins holds six factory motions. Picking one copies
+its values into the sliders; it leaves Sync, Phase, Centre, Seed, Mask Mode and Mix alone.
+
+**Resolume's own preset menu** (the dropdown at the top of each plugin's panel) has the same six,
+and a few more:
+
+| Preset | In | What it is |
+|---|---|---|
+| **Orbiting Dots** | both | Eight white dots round an orbit: the defaults, named. |
+| **Scanner Bar** | both | One bar bouncing round the frame. |
+| **Grid Chase** | both | A dozen dots on a grid, a brightness pulse chasing through them: for pixel maps. |
+| **Breathing Ring** | both | One large ring holding the centre, breathing on the pulse. |
+| **Star Confetti** | both | Thirty-two spinning stars drifting through, scattered and rainbowed. |
+| **Lissajous Trace** | both | A tight train of hue-cycling dots tracing a Lissajous figure. |
+| **Spotlight** | both | One big soft circle wandering a slow Lissajous. In *Orrery Mask* with Mask Mode on Reveal it's a spotlight on the clip; on Hide, a hole in it. |
+| **Dots Over Layers** | Orrery | The default orbit with no background, over whatever is on the layers below. |
+| **Confetti Over Layers** | Orrery | Star Confetti with no background. |
+
+The first six also set the Preset control, so the two agree. None of them store Sync, Phase,
+Centre, Seed, Mask Mode, Mix or the audio controls, and Shade goes back to off. Orrery writes them
+into `Documents/Resolume Arena/Presets/` (or the Avenue equivalent) the first time Resolume loads
+either plugin, before Resolume reads that folder, so they're there on the first launch with nothing
+to install.
+
+They're ordinary Resolume presets. Orrery only ever replaces one it wrote and you haven't touched:
+edit one and your version stays, delete one and it stays gone. Delete the `SW Orrery` and
+`SW Orrery Mask` preset folders to get them all back. To stop Orrery writing anything there, set
+the environment variable `STOATWORKS_ARENA_PRESETS=off`.
+
+---
+
 ## If it looks wrong
 
 **Colourise looks exactly like Reveal.** The shape colour is white. See above.
@@ -151,6 +184,19 @@ instances along the path in phase.
 
 **Fixtures on the edge of a shape read the wrong colour.** **Softness**. Set it to zero for pixel
 mapping.
+
+**Over another layer, the shapes look dim and their soft edges dark (v1.0.9 and earlier).** With
+Background Alpha turned down, the *Orrery* source drew everything partly transparent at a
+fraction of its brightness: a white background at 50% came out a quarter as bright, not half.
+Resolume reads a source's transparency differently from an effect's, and those versions wrote it
+the effect's way. Update to v1.0.10 or later. *Orrery Mask* was never affected.
+
+**The motion judders, and gets worse over a long show (v1.0.9 and earlier).** Resolume's clock
+doesn't start when you open it, and those versions couldn't hold a phase that big precisely
+enough for smooth motion. Update to v1.0.10 or later.
+
+**No presets in Resolume's preset menu.** Resolume reads that folder at startup: restart it once
+after installing. Check `STOATWORKS_ARENA_PRESETS` isn't set to `off`.
 
 **Nothing renders at all.** A shader that won't compile looks just like a plugin that does
 nothing. The log says which:

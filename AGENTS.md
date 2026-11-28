@@ -75,6 +75,30 @@ carries the GLSL a third time (`demo/tools/check_shaders.py` is what enforces
 
 Ordered by how much time they will cost you.
 
+**☠️ Resolume's clock is huge, and phase is that clock times the speed.** Arena
+7.29 on macOS sent `SetTime` 88,113 s a minute after it launched; its clock
+does not count from launch. At the default speed that is a phase of about
+13,000 cycles, and up to v1.0.9 the phase reached the motion as a float, which
+steps in thousandths of a cycle there: coarser than a frame's travel, so every
+shape juddered, worse the longer the machine had been up, and the spin handed
+the shader tens of thousands of radians to take the sine of. The harness pins
+the phase near zero, so nothing offline saw it. Since v1.0.10 `CurrentPhase`
+and `MotionParams::phase` are doubles, and every periodic use is wrapped to
+whole turns in double before it becomes a float (`Turns` in Motion.cpp). A new
+term driven by phase goes through `Turns` too, and gets a line in
+`ortest --late`, whose `--late-negative` (the phase rounded to a float) must
+fail.
+
+**☠️ Arena reads a SOURCE's output as straight alpha, and an EFFECT's as
+premultiplied.** Measured in 7.29 on 2026-11-28. Everything here blends
+premultiplied, which is right for *Orrery Mask*. The *Orrery* source wrote the
+same thing up to v1.0.9, so anything partly transparent was dimmed by its own
+alpha twice: a white background at 50% over black read 64 in Arena, not 128.
+The source now draws into its own buffer and `kResolveFragmentShader` divides
+the alpha out on the way to the host. `ortest --alpha` checks it off the
+plugin's output (its negative skips the resolve and must fail); an opaque
+frame is byte for byte what it was.
+
 **Two coordinate conventions, and mixing them up is invisible at 1:1.** Paths are
 placed in **frame space** — 0..1 across the raster on each axis, y down — so a
 full-size orbit sweeps the whole of a 16:9 frame instead of leaving dead bars at
@@ -123,16 +147,20 @@ chose — 0, 1, 2… — so they are read through `Option()`, which rounds and c
 A stale composition naming an element that no longer exists is the reason for the
 clamp.
 
-**There is no FBO anywhere, on purpose.** Every mode — including the effect's
-Reveal and Hide, which look like they need a mask buffer — is reachable with a
-background pass and a blend function. Reveal samples the clip *inside the shape
+**The effect has no FBO, on purpose, and the source has exactly one, which is
+not an `FFGLFBO`.** The source's one is the resolve buffer in the trap above:
+plain `glGenFramebuffers`, allocated with the texture and framebuffer bindings
+saved and put back by hand, resized only when the output size changes. Every
+mode of the effect — including Reveal and Hide, which look like they need a
+mask buffer — is reachable with a background pass and a blend function. Reveal samples the clip *inside the shape
 fragment*; Hide draws the clip and punches the shapes out with
 `glBlendFunc( GL_ZERO, GL_ONE_MINUS_SRC_ALPHA )`. Reaching for an FBO is the
 obvious move and walks straight into two SDK bugs: `FFGLFBO::Release` leaks its
 colour texture, and `FFGLFBO::Initialise` allocates under a
 `ScopedTextureBinding` whose destructor **clears the binding to 0 rather than
 restoring it**, so allocating a buffer silently unbinds the input texture for
-exactly the frames on which it was allocated. Orrery never allocates one.
+exactly the frames on which it was allocated. Orrery never allocates one of
+those.
 
 **Every `ffglex::Scoped*` binding clears to 0 on scope exit — it does not
 restore.** Which is why the render path uses plain `glUseProgram` and
@@ -247,16 +275,28 @@ on a moving sequence, on a still and under `--quirks fusion`.
   colour, because against white it is arithmetically identical to Reveal and
   would pass whether or not the multiply happened.
 - **`sweep.py`** is the only thing that catches a dead control.
+- **`--late`** is the big-clock trap, above: the phase, every path, the spin
+  and the hue cycle at 1 s, at Arena's clock and at ten days, against the same
+  motion with the phase reduced to 0..2 (whole-number ratios and spin make
+  every term repeat within two cycles, so the reduced phase is the right
+  answer). `--late-negative` must fail.
+- **`--alpha`** is the source-alpha trap, above. `--alpha-negative` must fail.
 
 `ortest --shapes` and `--paths` write contact sheets. They assert nothing and are
 still worth regenerating after any shape or path change — the inverted star was
 found by looking at one.
 
-**Host verification is Allan's, not an agent's.** Driving the Resolume GUI from a
-session is unreliable. **Nothing in this repo has been loaded into Resolume
-yet**, and the two things most worth checking there are how the parameter groups
-land in the inspector and whether Bar sync actually locks against a real
-transport.
+**In Resolume, by REST, not by its GUI.** Driving the GUI from a session is
+unreliable, but Arena's REST API (port 8080) can add either plugin, set every
+control and read the composition back. That is how v1.0.10's presets were
+checked in Arena 7.29 on macOS, and how the source's alpha was measured (a white
+background at 50% and 25% over black: 128 and 64, where v1.0.9 read 64 and 16).
+The Windows build goes through the plugin-bench gate in Arena 7.27.1 at every
+release; v1.0.10 passed 15, failed 0 and skipped 2 (audio: win-lab has no sound
+device), with Shade, Light and the Mask's Opacity inconclusive under that
+machine's noise, and its sixteen presets were checked there with the kit's
+`check --port 18080`. Still unchecked: how the parameter groups land in the inspector, and
+whether Bar sync locks against a real transport.
 
 ---
 
@@ -353,6 +393,29 @@ parameters.
 Verified by rendering a preset and its hand-set equivalent through the offline
 harness and `ofxprobe --edit` (which delivers the set as a real user edit,
 with `kOfxActionInstanceChanged`) and comparing byte-for-byte.
+
+## Arena presets
+
+Resolume's own preset menu gets the six factory motions for both plugins and a
+few Arena-only ones, written into `Documents/Resolume Arena/Presets/` by the
+plugin itself on first load (`source/ArenaPresets.{h,cpp}` and
+`cmake/ArenaPresets.cmake`, vendored from `stoatworks-backend/resolume-presets`:
+change them there and `sync.sh` them here, never here). They're embedded in
+the shared core, so either bundle installs both sets, under one ledger keyed
+by OY01. The chain:
+
+- `source/Presets.h` → `tools/arena_presets_table.py` → `presets/arena.json`
+  (`--check` fails if they disagree). `keep` is Sync, Phase, Centre, Seed,
+  Mask Mode, Mix and the audio controls: no preset stores them. Shade and
+  Light aren't in the plugin's table, so an Arena preset resets them.
+- `presets/arena-extra.json` holds the Arena-only presets, by hand. Anything a
+  preset doesn't name gets the control's default. Mask Mode is kept, so an
+  extra can't set it: Spotlight is a spotlight with Reveal, a hole with Hide.
+- `arena_presets.py build .` turns both into `presets/arena/**.xml`, which
+  CMake embeds. `build . --check` and the table's `--check` are in verify.sh.
+- In a running Arena, `arena_presets.py check .` proves every preset is listed
+  and recalls exactly, and `shots . --picture <png> --out <dir>` makes a
+  contact sheet. Use a scratch composition.
 
 ## Notes
 

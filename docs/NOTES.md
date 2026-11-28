@@ -63,7 +63,8 @@ tests it** — verify.sh does not touch the OFX build at all.
 where they belong, or every id after them shifts in every saved composition. The
 audio trio and now Shade/Light are all down at the bottom for that reason.
 
-**No FBO anywhere, deliberately** — even Reveal and Hide, which look like they
+**No FBO in the effect, deliberately** (the source has had one since v1.0.10, a
+plain GL resolve buffer, not an `FFGLFBO`) — even Reveal and Hide, which look like they
 need a mask buffer. Reveal samples the clip inside the shape fragment; Hide
 punches with `glBlendFunc( GL_ZERO, GL_ONE_MINUS_SRC_ALPHA )`. That sidesteps
 both `FFGLFBO` bugs in [ffgl sdk bugs](https://github.com/stoatworks-labs/fleet-notes/blob/main/notes/reference_ffgl_sdk_bugs.md) entirely.
@@ -94,6 +95,26 @@ figure that draws itself at this instance count.
 Traps that cost real time are in the repo's `AGENTS.md`; the two worth knowing
 outside it are in **orrery traps** (below), and the one that bit the *release*
 is in [gen downloads](https://github.com/stoatworks-labs/fleet-notes/blob/main/notes/reference_gen_downloads.md).
+
+**2026-11-28 — v1.0.10: Arena presets, the clock, and the source's alpha.**
+First run in Arena on macOS (7.29, by REST). Sixteen presets in Resolume's
+own menu (the six factory motions for both plugins, Spotlight for both, Dots
+Over Layers and Confetti Over Layers for the source); all recall exactly. Two
+bugs no offline check could see: (1) Arena's clock was at 88,113 s a minute
+after launch, and a float phase there steps in thousandths of a cycle, so the
+motion juddered and the spin went to the shader as tens of thousands of
+radians; phase is now a double, each term wrapped to whole turns before it
+becomes a float (`ortest --late`, with a negative). (2) Arena reads a source's
+output as straight alpha and Orrery wrote premultiplied, so with Background
+Alpha down everything partly transparent was dimmed twice (50% white over
+black: 64, should be 128); the source now resolves through its own buffer
+(`ortest --alpha`, with a negative). Same alpha bug as Downpour 1.0.11, same
+clock bug as NESolume 1.1.1. Scanner Bar is a short bar bouncing round the
+frame, not the full-height wipe its Presets.h comment describes: left as it
+is, for Allan to decide. On win-lab (Arena 7.27.1, llvmpipe) the gate passed
+15, failed 0, skipped 2 (audio); Shade, Light and the Mask's Opacity were
+inconclusive under that machine's noise (19.5 levels on the source, which
+moves); all sixteen presets recall exactly.
 
 ## orrery traps
 
