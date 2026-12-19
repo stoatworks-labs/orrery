@@ -31,14 +31,14 @@ The [project page](https://stoatworks-labs.com/software/orrery/) has the downloa
 
 ## Download
 
-**[v1.0.10](https://github.com/stoatworks-labs/orrery/releases/tag/v1.0.10)** — prebuilt for macOS, Windows and Linux. Pick your platform:
+**[v1.0.11](https://github.com/stoatworks-labs/orrery/releases/tag/v1.0.11)** — prebuilt for macOS, Windows and Linux. Pick your platform:
 
 <details>
 <summary><b>macOS</b> — Universal (Apple Silicon + Intel)</summary>
 
 | Build | Download | Size |
 | --- | --- | --- |
-| Universal (Apple Silicon + Intel) · .dmg disk image | [`orrery-1.0.10-macos-universal.dmg`](https://github.com/stoatworks-labs/orrery/releases/download/v1.0.10/orrery-1.0.10-macos-universal.dmg) | 518 KB |
+| Universal (Apple Silicon + Intel) · .dmg disk image | [`orrery-1.0.11-macos-universal.dmg`](https://github.com/stoatworks-labs/orrery/releases/download/v1.0.11/orrery-1.0.11-macos-universal.dmg) | 518 KB |
 | Universal (Apple Silicon + Intel) · .zip archive | [`orrery-macos-universal.zip`](https://github.com/stoatworks-labs/orrery/releases/latest/download/orrery-macos-universal.zip) | 450 KB |
 | Universal (Apple Silicon + Intel) · .zip archive (OpenFX — Resolve, Vegas, Nuke) | [`orrery-ofx-macos-universal.zip`](https://github.com/stoatworks-labs/orrery/releases/latest/download/orrery-ofx-macos-universal.zip) | 254 KB |
 
@@ -49,7 +49,7 @@ The [project page](https://stoatworks-labs.com/software/orrery/) has the downloa
 
 | Build | Download | Size |
 | --- | --- | --- |
-| x64 · .exe installer | [`orrery-1.0.10-windows-x86_64-setup.exe`](https://github.com/stoatworks-labs/orrery/releases/download/v1.0.10/orrery-1.0.10-windows-x86_64-setup.exe) | 275 KB |
+| x64 · .exe installer | [`orrery-1.0.11-windows-x86_64-setup.exe`](https://github.com/stoatworks-labs/orrery/releases/download/v1.0.11/orrery-1.0.11-windows-x86_64-setup.exe) | 274 KB |
 | x64 · .zip archive | [`orrery-windows-x86_64.zip`](https://github.com/stoatworks-labs/orrery/releases/latest/download/orrery-windows-x86_64.zip) | 286 KB |
 | x64 · .zip archive (OpenFX — Resolve, Vegas, Nuke) | [`orrery-ofx-windows-x86_64.zip`](https://github.com/stoatworks-labs/orrery/releases/latest/download/orrery-ofx-windows-x86_64.zip) | 79 KB |
 
